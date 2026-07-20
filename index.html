@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Kočka a Myš: Nekonečný Svět</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #f0f2f5;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .game-container {
+            text-align: center;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            max-width: 400px;
+            margin-bottom: 10px;
+            font-size: 20px;
+            font-weight: bold;
+            color: #333;
+        }
+
+        .stat-box {
+            background: white;
+            padding: 5px 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+        }
+
+        canvas {
+            background-color: #d2e7d6;
+            border: 4px solid #333;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.15);
+            display: block;
+            max-width: 90vw; 
+            max-height: 90vw;
+        }
+
+        .overlay-screen {
+            position: absolute;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.9);
+            color: #fff;
+            padding: 30px 40px;
+            border-radius: 15px;
+            font-size: 24px;
+            font-weight: bold;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+            z-index: 10;
+            width: 80%;
+            pointer-events: none;
+        }
+
+        .overlay-screen span {
+            display: block;
+            font-size: 16px;
+            font-weight: normal;
+            margin-top: 15px;
+            color: #ccc;
+            line-height: 1.4;
+        }
+
+        .joystick-container {
+            margin-top: 25px;
+            width: 140px;
+            height: 140px;
+            background-color: rgba(0, 0, 0, 0.08);
+            border: 4px solid #555;
+            border-radius: 50%;
+            position: relative;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.15);
+            cursor: pointer;
+        }
+
+        .joystick-knob {
+            position: absolute;
+            top: 40px;
+            left: 40px;
+            width: 60px;
+            height: 60px;
+            background-color: #778ca3;
+            border: 3px solid #4b6584;
+            border-radius: 50%;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+            transition: background-color 0.2s, transform 0.05s linear;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <div class="top-bar">
+            <div class="stat-box">Myši: <span id="score">0</span></div>
+            <div class="stat-box">Čas: <span id="timer">3:00</span></div>
+        </div>
+        
+        <canvas id="gameCanvas" width="400" height="400"></canvas>
+        
+        <div id="overlayScreen" class="overlay-screen">
+            <div id="overlayTitle">PŘIPRAVEN NA LOV?</div>
+            <span id="overlayText">Stiskni šipky nebo pohni joystickem pro start.</span>
+        </div>
+
+        <div class="joystick-container" id="joystickZone">
+            <div class="joystick-knob" id="joystickKnob"></div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreElement = document.getElementById("score");
+        const timerElement = document.getElementById("timer");
+        const overlayScreen = document.getElementById("overlayScreen");
+        const overlayTitle = document.getElementById("overlayTitle");
+        const overlayText = document.getElementById("overlayText");
+        const joystickZone = document.getElementById("joystickZone");
+        const joystickKnob = document.getElementById("joystickKnob");
+
+        const tileSize = 20;
+        
+        // Pozice kamery ve velkém světě
+        let worldX = 0;
+        let worldY = 0;
+        
+        // Kočka je fixně uprostřed plátna
+        const catScreenX = canvas.width / 2;
+        const catScreenY = canvas.height / 2;
+        
+        let catDirection = 0; // Úhel otočení kočky v radiánech
+        let mice = [];         // Pole pro více myší
+        let score = 0;
+        let isGameRunning = false;
+        let isGameOver = false;
+
+        const totalTime = 180; 
+        let timeLeft = totalTime;
+        
+        // Rychlosti
+        const catSpeed = 4;
+        const mouseSpeed = 2;
+
+        // Sledování stisknutých kláves na PC
+        const keys = {};
+
+        // Jednoduchý generátor pseudonáhodných čísel na základě souřadnic (pro nekonečné stromy)
+        function pseudoRandom(x, y) {
+            let n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453123;
+            return n - Math.floor(n);
+        }
+
+        // Zjištění, zda je na dané mřížce strom
+        function isTreeAt(tileX, tileY) {
+            // Chráníme startovní oblast kolem [0,0]
+            if (Math.abs(tileX) < 3 && Math.abs(tileY) < 3) return false;
+            // 7% šance, že na této mřížce vyroste strom
+            return pseudoRandom(tileX, tileY) < 0.07;
+        }
+
+        // Zjištění kolize s jakýmkoliv stromem v okolí
+        function checkTreeCollision(x, y, radius) {
+            let startTileX = Math.floor((x - radius) / tileSize);
+            let endTileX = Math.floor((x + radius) / tileSize);
+            let startTileY = Math.floor((y - radius) / tileSize);
+            let endTileY = Math.floor((y + radius) / tileSize);
+
+            for (let tx = startTileX; tx <= endTileX; tx++) {
+                for (let ty = startTileY; ty <= endTileY; ty++) {
+                    if (isTreeAt(tx, ty)) {
+                        let treeCenterX = tx * tileSize + tileSize / 2;
+                        let treeCenterY = ty * tileSize + tileSize / 2;
+                        let dist = Math.hypot(x - treeCenterX, y - treeCenterY);
+                        if (dist < radius + tileSize / 3) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Vygenerování jedné myši na náhodné bezpečné pozici v okolí hráče
+        function createMouse() {
+            let angle = Math.random() * Math.PI * 2;
+            let distance = 150 + Math.random() * 200; // spawn kousek dál od kočky
+            let mx = worldX + Math.cos(angle) * distance;
+            let my = worldY + Math.sin(angle) * distance;
+            
+            return {
+                x: mx,
+                y: my,
+                angle: Math.random() * Math.PI * 2,
+                changeDirTimer: 0
+            };
+        }
+
+        function initGame() {
+            worldX = 0;
+            worldY = 0;
+            score = 0;
+            timeLeft = totalTime;
+            isGameRunning = false;
+            isGameOver = false;
+            catDirection = 0;
+
+            scoreElement.innerText = "0";
+            timerElement.innerText = "3:00";
+            
+            overlayScreen.style.display = "block";
+            overlayTitle.innerText = "PŘIPRAVEN NA LOV?";
+            overlayTitle.style.color = "white";
+            overlayText.innerHTML = "DRŽ šipky nebo joystick pro pohyb.<br>Můžeš běhat i diagonálně!<br><br>V lese pobíhá 5 myší najednou.";
+            
+            // Vygenerujeme 5 myší na startu
+            mice = [];
+            for (let i = 0; i < 5; i++) {
+                mice.push(createMouse());
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        function startGame() {
+            if (isGameRunning || isGameOver) return;
+            isGameRunning = true;
+            overlayScreen.style.display = "none";
+            
+            // Spuštění odpočtu času
+            clearInterval(window.countdownInterval);
+            window.countdownInterval = setInterval(() => {
+                if (!isGameRunning) return;
+                timeLeft--;
+                if (timeLeft <= 0) {
+                    timeLeft = 0;
+                    endGame();
+                }
+                let min = Math.floor(timeLeft / 60);
+                let sec = timeLeft % 60;
+                timerElement.innerText = `${min}:${sec < 10 ? '0' : ''}${sec}`;
+            }, 1000);
+        }
+
+        function endGame() {
+            isGameOver = true;
+            isGameRunning = false;
+            clearInterval(window.countdownInterval);
+            overlayScreen.style.display = "block";
+            overlayTitle.innerText = "KONEC ČASU!";
+
+            if (score >= 25) { // Vyšší limit, protože je tu víc myší
+                overlayText.innerHTML = `Chytil jsi ${score} myší.<br>Skvělé! Jsi králem lesa! 😺`;
+                overlayTitle.style.color = "#2ed573";
+            } else {
+                overlayText.innerHTML = `Chytil jsi jen ${score} myší.<br>Zkus být příště rychlejší! Optionaů. 😿`;
+                overlayTitle.style.color = "#ff4757";
+            }
+        }
+
+        // --- INPUTY (KLÁVESNICE A JOYSTICK) ---
+        let joystickInput = { x: 0, y: 0, active: false };
+
+        window.addEventListener("keydown", e => { 
+            keys[e.code] = true; 
+            if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.code)) {
+                if(!isGameRunning && !isGameOver) startGame();
+            }
+        });
+        window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+        let joystickActive = false;
+        let jCenterX = 0, jCenterY = 0;
+
+        function handleJoystickStart(e) {
+            joystickActive = true;
+            if(!isGameRunning && !isGameOver) startGame();
+            const rect = joystickZone.getBoundingClientRect();
+            jCenterX = rect.left + rect.width / 2;
+            jCenterY = rect.top + rect.height / 2;
+        }
+
+        function handleJoystickMove(e) {
+            if (!joystickActive) return;
+            const touch = e.touches ? e.touches[0] : e;
+            const deltaX = touch.clientX - jCenterX;
+            const deltaY = touch.clientY - jCenterY;
+            const distance = Math.hypot(deltaX, deltaY);
+            const maxRadius = 40;
+
+            const visualX = (distance < maxRadius) ? deltaX : (deltaX / distance) * maxRadius;
+            const visualY = (distance < maxRadius) ? deltaY : (deltaY / distance) * maxRadius;
+            joystickKnob.style.transform = `translate(${visualX}px, ${visualY}px)`;
+
+            if (distance > 10) {
+                joystickInput.x = deltaX / distance;
+                joystickInput.y = deltaY / distance;
+                joystickInput.active = true;
+            } else {
+                joystickInput.active = false;
+            }
+        }
+
+        function handleJoystickEnd() {
+            joystickActive = false;
+            joystickInput.active = false;
+            joystickKnob.style.transform = "translate(0px, 0px)";
+        }
+
+        joystickZone.addEventListener("touchstart", handleJoystickStart);
+        window.addEventListener("touchmove", handleJoystickMove, {passive: false});
+        window.addEventListener("touchend", handleJoystickEnd);
+        joystickZone.addEventListener("mousedown", handleJoystickStart);
+        window.addEventListener("mousemove", handleJoystickMove);
+        window.addEventListener("mouseup", handleJoystickEnd);
+
+
+        // --- HLAVNÍ SMYČKA HRY ---
+        function gameLoop() {
+            update();
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function update() {
+            if (!isGameRunning || isGameOver) return;
+
+            // 1. Výpočet směru pohybu kočky (Klávesnice + Diagonály)
+            let moveX = 0;
+            let moveY = 0;
+
+            if (keys["ArrowUp"] || keys["KeyW"]) moveY -= 1;
+            if (keys["ArrowDown"] || keys["KeyS"]) moveY += 1;
+            if (keys["ArrowLeft"] || keys["KeyA"]) moveX -= 1;
+            if (keys["ArrowRight"] || keys["KeyD"]) moveX += 1;
+
+            // Pokud se ovládá joystickem
+            if (joystickInput.active) {
+                moveX = joystickInput.x;
+                moveY = joystickInput.y;
+            }
+
+            // Pokud se kočka hýbe, aplikujeme rychlost a směr
+            if (moveX !== 0 || moveY !== 0) {
+                // Normalizace délky vektoru (aby se šikmo neběhalo rychleji)
+                let length = Math.hypot(moveX, moveY);
+                let stepX = (moveX / length) * catSpeed;
+                let stepY = (moveY / length) * catSpeed;
+
+                // Uložení úhlu pohledu kočky
+                catDirection = Math.atan2(stepY, stepX);
+
+                // Kontrola kolize se stromy před posunem (zkoušíme X a Y osu zvlášť pro hladké klouzání podél zdí)
+                if (!checkTreeCollision(worldX + stepX, worldY, 8)) {
+                    worldX += stepX;
+                }
+                if (!checkTreeCollision(worldX, worldY + stepY, 8)) {
+                    worldY += stepY;
+                }
+            }
+
+            // 2. Aktualizace a pohyb všech myší
+            mice.forEach((mouse, index) => {
+                mouse.changeDirTimer--;
+                
+                // Vektor úniku od kočky
+                let dxToCat = mouse.x - worldX;
+                let dyToCat = mouse.y - worldY;
+                let distToCat = Math.hypot(dxToCat, dyToCat);
+
+                if (distToCat < 120) {
+                    // Myš vidí kočku! Utíká přesně na opačnou stranu + krapet šikmo
+                    mouse.angle = Math.atan2(dyToCat, dxToCat) + (Math.sin(Date.now()/200) * 0.3);
+                } else if (mouse.changeDirTimer <= 0) {
+                    // Klidná myš občas náhodně změní směr (všech 8 směrů volně)
+                    mouse.angle = Math.random() * Math.PI * 2;
+                    mouse.changeDirTimer = 30 + Math.random() * 60;
+                }
+
+                let mStepX = Math.cos(mouse.angle) * mouseSpeed;
+                let mStepY = Math.sin(mouse.angle) * mouseSpeed;
+
+                // Myš se vyhýbá stromům
+                if (!checkTreeCollision(mouse.x + mStepX, mouse.y + mStepY, 6)) {
+                    mouse.x += mStepX;
+                    mouse.y += mStepY;
+                } else {
+                    mouse.angle += Math.PI / 2; // při nárazu do stromu uhne
+                }
+
+                // Kolize kočky s touto myší (Ulovení)
+                if (Math.hypot(worldX - mouse.x, worldY - mouse.y) < 14) {
+                    score++;
+                    scoreElement.innerText = score;
+                    // Nahrazení ulovené myši novou myší někde v dálce
+                    mice[index] = createMouse();
+                }
+            });
+        }
+
+        function render() {
+            // Vyčištění plátna
+            ctx.fillStyle = "#d2e7d6";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.save();
+            // Transformace plátna podle pozice kamery (kočka zůstává uprostřed)
+            ctx.translate(catScreenX - worldX, catScreenY - worldY);
+
+            // 1. VYKRESLENÍ NEKONEČNÝCH STROMŮ (Vykreslují se jen ty viditelné na obrazovce)
+            let startTileX = Math.floor((worldX - catScreenX) / tileSize) - 1;
+            let endTileX = Math.floor((worldX + catScreenX) / tileSize) + 1;
+            let startTileY = Math.floor((worldY - catScreenY) / tileSize) - 1;
+            let endTileY = Math.floor((worldY + catScreenY) / tileSize) + 1;
+
+            for (let tx = startTileX; tx <= endTileX; tx++) {
+                for (let ty = startTileY; ty <= endTileY; ty++) {
+                    if (isTreeAt(tx, ty)) {
+                        drawPixelTree(tx * tileSize, ty * tileSize);
+                    }
+                }
+            }
+
+            // 2. VYKRESLENÍ VŠECH MYŠÍ
+            mice.forEach(mouse => {
+                drawPixelMouse(mouse.x, mouse.y, mouse.angle);
+            });
+
+            ctx.restore();
+
+            // 3. VYKRESLENÍ KOČKY FIXNĚ UPROSTŘED OBRAZOVKY
+            drawPixelCat(catScreenX, catScreenY, catDirection);
+        }
+
+        // --- GRAPHICS RENDERING FUNCTIONS (PIXEL ART) ---
+
+        function drawPixelCat(x, y, angle) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+
+            // Tělo (Centrováno na [0,0])
+            ctx.fillStyle = "#ff9f43";
+            ctx.fillRect(-8, -6, 14, 12);
+            
+            // Hlava a uši
+            ctx.fillRect(0, -9, 8, 8);
+            ctx.fillRect(0, -11, 2, 2); 
+            ctx.fillRect(6, -11, 2, 2); 
+
+            // Pruhy
+            ctx.fillStyle = "#ee5253";
+            ctx.fillRect(-6, -4, 2, 8);
+            ctx.fillRect(-2, -4, 2, 8);
+            ctx.fillRect(2, -4, 2, 8);
+
+            // Tlapky
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(-7, 6, 3, 3);
+            ctx.fillRect(-3, 6, 3, 3);
+            ctx.fillRect(1, 6, 3, 3);
+            ctx.fillRect(4, 6, 3, 3);
+
+            // Oči a čumák
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(5, -7, 2, 2); 
+            ctx.fillStyle = "#ff6b6b";
+            ctx.fillRect(8, -5, 1, 1); 
+
+            // Ocas
+            ctx.fillStyle = "#ff9f43";
+            ctx.fillRect(-10, -3, 2, 5);
+
+            ctx.restore();
+        }
+
+        function drawPixelMouse(x, y, angle) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle + Math.PI); // Korekce otočení o 180°, protože model kouká doleva
+
+            // Tělo
+            ctx.fillStyle = "#8395a7";
+            ctx.fillRect(-6, -5, 12, 10);
+            ctx.fillRect(-8, -3, 2, 6); 
+
+            // Uši
+            ctx.fillStyle = "#ffb8b8";
+            ctx.fillRect(-3, -7, 3, 3);
+
+            // Oči
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(-6, -3, 1, 1);
+
+            // Ocásek
+            ctx.fillStyle = "#ffb8b8";
+            ctx.fillRect(6, -1, 3, 1);
+
+            ctx.restore();
+        }
+
+        function drawPixelTree(x, y) {
+            ctx.save();
+            ctx.translate(x, y);
+
+            // Kmen
+            ctx.fillStyle = "#875c36";
+            ctx.fillRect(8, 12, 4, 8);
+
+            // Koruna
+            ctx.fillStyle = "#10ac84";
+            ctx.fillRect(4, 2, 12, 10);
+            ctx.fillRect(2, 4, 16, 6);
+            
+            // Stín
+            ctx.fillStyle = "#018f66";
+            ctx.fillRect(4, 10, 12, 2);
+
+            ctx.restore();
+        }
+
+        // Nastartování celého enginu
+        initGame();
+    </script>
+</body>
+</html>
